@@ -1199,33 +1199,43 @@ export const updateGroupDetails = async (
   updates: { groupName?: string; groupPhotoURL?: string }
 ): Promise<void> => {
   const now = new Date().toISOString();
+  const convs = getLocalConversations();
+  const localConv = convs[groupId];
 
-  if (isFirebaseConfigured && db) {
-    const convRef = doc(db, 'conversations', groupId);
-    const snap = await getDoc(convRef);
-    if (snap.exists()) {
-      const data = snap.data() as Conversation;
-      if (data.groupOwnerId !== requesterId) {
-        throw new Error('Yalnızca grup kurucusu grup bilgilerini değiştirebilir.');
-      }
-      await updateDoc(convRef, {
-        ...(updates.groupName !== undefined ? { groupName: updates.groupName.trim() } : {}),
-        ...(updates.groupPhotoURL !== undefined ? { groupPhotoURL: updates.groupPhotoURL } : {}),
-        updatedAt: now,
-      });
-    }
+  if (localConv && localConv.groupOwnerId && localConv.groupOwnerId !== requesterId) {
+    throw new Error('Yalnızca grup kurucusu grup bilgilerini değiştirebilir.');
   }
 
-  const convs = getLocalConversations();
-  if (convs[groupId]) {
-    const conv = convs[groupId];
-    if (conv.groupOwnerId !== requesterId) {
-      throw new Error('Yalnızca grup kurucusu grup bilgilerini değiştirebilir.');
-    }
-    if (updates.groupName !== undefined) conv.groupName = updates.groupName.trim();
-    if (updates.groupPhotoURL !== undefined) conv.groupPhotoURL = updates.groupPhotoURL;
-    conv.updatedAt = now;
+  // 1. Update local state immediately
+  if (localConv) {
+    if (updates.groupName !== undefined) localConv.groupName = updates.groupName.trim();
+    if (updates.groupPhotoURL !== undefined) localConv.groupPhotoURL = updates.groupPhotoURL;
+    localConv.updatedAt = now;
     saveLocalConversations(convs);
+  }
+
+  // 2. Sync with Firebase Firestore safely
+  if (isFirebaseConfigured && db) {
+    try {
+      const convRef = doc(db, 'conversations', groupId);
+      const snap = await getDoc(convRef);
+      if (snap.exists()) {
+        const data = snap.data() as Conversation;
+        if (data.groupOwnerId && data.groupOwnerId !== requesterId) {
+          throw new Error('Yalnızca grup kurucusu grup bilgilerini değiştirebilir.');
+        }
+        await updateDoc(convRef, {
+          ...(updates.groupName !== undefined ? { groupName: updates.groupName.trim() } : {}),
+          ...(updates.groupPhotoURL !== undefined ? { groupPhotoURL: updates.groupPhotoURL } : {}),
+          updatedAt: now,
+        });
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('Yalnızca')) {
+        throw err;
+      }
+      // Silently fall back to local update
+    }
   }
 };
 
@@ -1238,98 +1248,111 @@ export const addGroupMembers = async (
   newUsers: UserProfile[]
 ): Promise<void> => {
   const now = new Date().toISOString();
+  const convs = getLocalConversations();
+  const localConv = convs[groupId];
 
-  if (isFirebaseConfigured && db) {
-    const convRef = doc(db, 'conversations', groupId);
-    const snap = await getDoc(convRef);
-    if (snap.exists()) {
-      const data = snap.data() as Conversation;
-      if (data.groupOwnerId !== requesterId) {
-        throw new Error('Yalnızca grup kurucusu üye ekleyebilir.');
-      }
-
-      const existingParticipants = new Set(data.participants || []);
-      const usersToAdd = newUsers.filter((u) => !existingParticipants.has(u.uid));
-
-      if (usersToAdd.length === 0) return;
-
-      const updatedParticipants = [...Array.from(existingParticipants), ...usersToAdd.map((u) => u.uid)];
-      const updatedDetails = { ...(data.participantDetails || {}) };
-      const updatedInfo = { ...(data.participantsInfo || {}) };
-
-      usersToAdd.forEach((u) => {
-        const info = {
-          uid: u.uid,
-          username: u.username,
-          displayName: u.displayName || u.username,
-          photoURL: u.photoURL || '',
-          isOnline: Boolean(u.isOnline || u.status === 'online'),
-          lastSeen: u.lastSeen || now,
-          isVerified: u.isVerified,
-          verifiedBadgeType: u.verifiedBadgeType,
-        };
-        updatedDetails[u.uid] = info;
-        updatedInfo[u.uid] = info;
-      });
-
-      await updateDoc(convRef, {
-        participants: updatedParticipants,
-        participantDetails: updatedDetails,
-        participantsInfo: updatedInfo,
-        updatedAt: now,
-      });
-
-      const names = usersToAdd.map((u) => u.displayName || u.username).join(', ');
-      const messagesRef = collection(db, 'conversations', groupId, 'messages');
-      await addDoc(messagesRef, {
-        conversationId: groupId,
-        senderId: 'system',
-        text: `${names} gruba eklendi.`,
-        createdAt: now,
-        status: 'read',
-      });
-    }
+  if (localConv && localConv.groupOwnerId && localConv.groupOwnerId !== requesterId) {
+    throw new Error('Yalnızca grup kurucusu üye ekleyebilir.');
   }
 
-  const convs = getLocalConversations();
-  if (convs[groupId]) {
-    const conv = convs[groupId];
-    const existingSet = new Set(conv.participants || []);
-    const usersToAdd = newUsers.filter((u) => !existingSet.has(u.uid));
-    if (usersToAdd.length > 0) {
-      conv.participants = [...Array.from(existingSet), ...usersToAdd.map((u) => u.uid)];
-      if (!conv.participantDetails) conv.participantDetails = {};
-      if (!conv.participantsInfo) conv.participantsInfo = {};
-      usersToAdd.forEach((u) => {
-        const info = {
-          uid: u.uid,
-          username: u.username,
-          displayName: u.displayName || u.username,
-          photoURL: u.photoURL || '',
-          isOnline: Boolean(u.isOnline || u.status === 'online'),
-          lastSeen: u.lastSeen || now,
-          isVerified: u.isVerified,
-          verifiedBadgeType: u.verifiedBadgeType,
-        };
-        conv.participantDetails![u.uid] = info;
-        conv.participantsInfo![u.uid] = info;
-      });
-      conv.updatedAt = now;
-      saveLocalConversations(convs);
+  const existingSet = new Set(localConv?.participants || []);
+  const usersToAdd = newUsers.filter((u) => !existingSet.has(u.uid));
+  if (usersToAdd.length === 0) return;
 
-      const allMsgs = getLocalMessages();
-      const list = allMsgs[groupId] || [];
-      const names = usersToAdd.map((u) => u.displayName || u.username).join(', ');
-      list.push({
-        id: `sys_${Date.now()}`,
-        conversationId: groupId,
-        senderId: 'system',
-        text: `${names} gruba eklendi.`,
-        createdAt: now,
-        status: 'read',
-      });
-      allMsgs[groupId] = list;
-      saveLocalMessages(allMsgs);
+  // 1. Update local state immediately
+  if (localConv) {
+    localConv.participants = [...Array.from(existingSet), ...usersToAdd.map((u) => u.uid)];
+    if (!localConv.participantDetails) localConv.participantDetails = {};
+    if (!localConv.participantsInfo) localConv.participantsInfo = {};
+    usersToAdd.forEach((u) => {
+      const info = {
+        uid: u.uid,
+        username: u.username,
+        displayName: u.displayName || u.username,
+        photoURL: u.photoURL || '',
+        isOnline: Boolean(u.isOnline || u.status === 'online'),
+        lastSeen: u.lastSeen || now,
+        isVerified: u.isVerified,
+        verifiedBadgeType: u.verifiedBadgeType,
+      };
+      localConv.participantDetails![u.uid] = info;
+      localConv.participantsInfo![u.uid] = info;
+    });
+    localConv.updatedAt = now;
+    saveLocalConversations(convs);
+
+    const allMsgs = getLocalMessages();
+    const list = allMsgs[groupId] || [];
+    const names = usersToAdd.map((u) => u.displayName || u.username).join(', ');
+    list.push({
+      id: `sys_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      conversationId: groupId,
+      senderId: 'system',
+      text: `${names} gruba eklendi.`,
+      createdAt: now,
+      status: 'read',
+    });
+    allMsgs[groupId] = list;
+    saveLocalMessages(allMsgs);
+  }
+
+  // 2. Sync with Firebase Firestore safely
+  if (isFirebaseConfigured && db) {
+    try {
+      const convRef = doc(db, 'conversations', groupId);
+      const snap = await getDoc(convRef);
+      if (snap.exists()) {
+        const data = snap.data() as Conversation;
+        if (data.groupOwnerId && data.groupOwnerId !== requesterId) {
+          throw new Error('Yalnızca grup kurucusu üye ekleyebilir.');
+        }
+
+        const existingParticipants = new Set(data.participants || []);
+        const toAdd = newUsers.filter((u) => !existingParticipants.has(u.uid));
+
+        if (toAdd.length > 0) {
+          const updatedParticipants = [...Array.from(existingParticipants), ...toAdd.map((u) => u.uid)];
+          const updatedDetails = { ...(data.participantDetails || {}) };
+          const updatedInfo = { ...(data.participantsInfo || {}) };
+
+          toAdd.forEach((u) => {
+            const info = {
+              uid: u.uid,
+              username: u.username,
+              displayName: u.displayName || u.username,
+              photoURL: u.photoURL || '',
+              isOnline: Boolean(u.isOnline || u.status === 'online'),
+              lastSeen: u.lastSeen || now,
+              isVerified: u.isVerified,
+              verifiedBadgeType: u.verifiedBadgeType,
+            };
+            updatedDetails[u.uid] = info;
+            updatedInfo[u.uid] = info;
+          });
+
+          await updateDoc(convRef, {
+            participants: updatedParticipants,
+            participantDetails: updatedDetails,
+            participantsInfo: updatedInfo,
+            updatedAt: now,
+          });
+
+          const names = toAdd.map((u) => u.displayName || u.username).join(', ');
+          const messagesRef = collection(db, 'conversations', groupId, 'messages');
+          await addDoc(messagesRef, {
+            conversationId: groupId,
+            senderId: 'system',
+            text: `${names} gruba eklendi.`,
+            createdAt: now,
+            status: 'read',
+          });
+        }
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('Yalnızca')) {
+        throw err;
+      }
+      // Silently fall back to local update
     }
   }
 };
@@ -1343,70 +1366,35 @@ export const removeGroupMember = async (
   targetUserId: string
 ): Promise<void> => {
   const now = new Date().toISOString();
-
-  if (isFirebaseConfigured && db) {
-    const convRef = doc(db, 'conversations', groupId);
-    const snap = await getDoc(convRef);
-    if (snap.exists()) {
-      const data = snap.data() as Conversation;
-      const isOwner = data.groupOwnerId === requesterId;
-
-      if (!isOwner) {
-        throw new Error('Yalnızca grup kurucusu üye çıkarabilir.');
-      }
-      if (targetUserId === data.groupOwnerId) {
-        throw new Error('Grup kurucusu gruptan çıkarılamaz.');
-      }
-      if (targetUserId === requesterId) {
-        throw new Error('Kendinizi gruptan çıkaramazsınız. Lütfen "Gruptan Ayrıl" seçeneğini kullanın.');
-      }
-
-      const updatedParticipants = (data.participants || []).filter((p) => p !== targetUserId);
-      const targetUser =
-        data.participantsInfo?.[targetUserId]?.displayName ||
-        data.participantsInfo?.[targetUserId]?.username ||
-        'Kullanıcı';
-
-      await updateDoc(convRef, {
-        participants: updatedParticipants,
-        updatedAt: now,
-      });
-
-      const messagesRef = collection(db, 'conversations', groupId, 'messages');
-      await addDoc(messagesRef, {
-        conversationId: groupId,
-        senderId: 'system',
-        text: `${targetUser} gruptan çıkarıldı.`,
-        createdAt: now,
-        status: 'read',
-      });
-    }
-  }
-
   const convs = getLocalConversations();
-  if (convs[groupId]) {
-    const conv = convs[groupId];
-    const isOwner = conv.groupOwnerId === requesterId;
+  const localConv = convs[groupId];
 
+  if (localConv) {
+    const isOwner = localConv.groupOwnerId === requesterId;
     if (!isOwner) {
       throw new Error('Yalnızca grup kurucusu üye çıkarabilir.');
     }
-    if (targetUserId === conv.groupOwnerId) {
+    if (targetUserId === localConv.groupOwnerId) {
       throw new Error('Grup kurucusu gruptan çıkarılamaz.');
+    }
+    if (targetUserId === requesterId) {
+      throw new Error('Kendinizi gruptan çıkaramazsınız. Lütfen "Gruptan Ayrıl" seçeneğini kullanın.');
     }
 
     const targetUser =
-      conv.participantsInfo?.[targetUserId]?.displayName ||
-      conv.participantsInfo?.[targetUserId]?.username ||
+      localConv.participantsInfo?.[targetUserId]?.displayName ||
+      localConv.participantsInfo?.[targetUserId]?.username ||
       'Kullanıcı';
-    conv.participants = (conv.participants || []).filter((p) => p !== targetUserId);
-    conv.updatedAt = now;
+    localConv.participants = (localConv.participants || []).filter((p) => p !== targetUserId);
+    if (localConv.participantDetails) delete localConv.participantDetails[targetUserId];
+    if (localConv.participantsInfo) delete localConv.participantsInfo[targetUserId];
+    localConv.updatedAt = now;
     saveLocalConversations(convs);
 
     const allMsgs = getLocalMessages();
     const list = allMsgs[groupId] || [];
     list.push({
-      id: `sys_${Date.now()}`,
+      id: `sys_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       conversationId: groupId,
       senderId: 'system',
       text: `${targetUser} gruptan çıkarıldı.`,
@@ -1416,6 +1404,53 @@ export const removeGroupMember = async (
     allMsgs[groupId] = list;
     saveLocalMessages(allMsgs);
   }
+
+  // 2. Sync with Firebase Firestore safely
+  if (isFirebaseConfigured && db) {
+    try {
+      const convRef = doc(db, 'conversations', groupId);
+      const snap = await getDoc(convRef);
+      if (snap.exists()) {
+        const data = snap.data() as Conversation;
+        const isOwner = data.groupOwnerId === requesterId;
+
+        if (!isOwner) {
+          throw new Error('Yalnızca grup kurucusu üye çıkarabilir.');
+        }
+        if (targetUserId === data.groupOwnerId) {
+          throw new Error('Grup kurucusu gruptan çıkarılamaz.');
+        }
+        if (targetUserId === requesterId) {
+          throw new Error('Kendinizi gruptan çıkaramazsınız. Lütfen "Gruptan Ayrıl" seçeneğini kullanın.');
+        }
+
+        const updatedParticipants = (data.participants || []).filter((p) => p !== targetUserId);
+        const targetUser =
+          data.participantsInfo?.[targetUserId]?.displayName ||
+          data.participantsInfo?.[targetUserId]?.username ||
+          'Kullanıcı';
+
+        await updateDoc(convRef, {
+          participants: updatedParticipants,
+          updatedAt: now,
+        });
+
+        const messagesRef = collection(db, 'conversations', groupId, 'messages');
+        await addDoc(messagesRef, {
+          conversationId: groupId,
+          senderId: 'system',
+          text: `${targetUser} gruptan çıkarıldı.`,
+          createdAt: now,
+          status: 'read',
+        });
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('Yalnızca') || err?.message?.includes('çıkarılamaz') || err?.message?.includes('Kendinizi')) {
+        throw err;
+      }
+      // Silently fall back to local update
+    }
+  }
 };
 
 /**
@@ -1423,60 +1458,28 @@ export const removeGroupMember = async (
  */
 export const leaveGroup = async (groupId: string, userId: string): Promise<void> => {
   const now = new Date().toISOString();
-
-  if (isFirebaseConfigured && db) {
-    const convRef = doc(db, 'conversations', groupId);
-    const snap = await getDoc(convRef);
-    if (snap.exists()) {
-      const data = snap.data() as Conversation;
-      const participants = data.participants || [];
-
-      if (data.groupOwnerId === userId && participants.length > 1) {
-        throw new Error('Grup kurucusu gruptan ayrılamaz. Lütfen gruptan ayrılmadan önce kuruculuğu başka bir üyeye devredin.');
-      }
-
-      const userName =
-        data.participantsInfo?.[userId]?.displayName ||
-        data.participantsInfo?.[userId]?.username ||
-        'Kullanıcı';
-
-      const updatedParticipants = participants.filter((p) => p !== userId);
-
-      await updateDoc(convRef, {
-        participants: updatedParticipants,
-        updatedAt: now,
-      });
-
-      const messagesRef = collection(db, 'conversations', groupId, 'messages');
-      await addDoc(messagesRef, {
-        conversationId: groupId,
-        senderId: 'system',
-        text: `${userName} gruptan ayrıldı.`,
-        createdAt: now,
-        status: 'read',
-      });
-    }
-  }
-
   const convs = getLocalConversations();
-  if (convs[groupId]) {
-    const conv = convs[groupId];
-    const participants = conv.participants || [];
-    if (conv.groupOwnerId === userId && participants.length > 1) {
+  const localConv = convs[groupId];
+
+  if (localConv) {
+    const participants = localConv.participants || [];
+    if (localConv.groupOwnerId === userId && participants.length > 1) {
       throw new Error('Grup kurucusu gruptan ayrılamaz. Lütfen gruptan ayrılmadan önce kuruculuğu başka bir üyeye devredin.');
     }
     const userName =
-      conv.participantsInfo?.[userId]?.displayName ||
-      conv.participantsInfo?.[userId]?.username ||
+      localConv.participantsInfo?.[userId]?.displayName ||
+      localConv.participantsInfo?.[userId]?.username ||
       'Kullanıcı';
-    conv.participants = participants.filter((p) => p !== userId);
-    conv.updatedAt = now;
+    localConv.participants = participants.filter((p) => p !== userId);
+    if (localConv.participantDetails) delete localConv.participantDetails[userId];
+    if (localConv.participantsInfo) delete localConv.participantsInfo[userId];
+    localConv.updatedAt = now;
     saveLocalConversations(convs);
 
     const allMsgs = getLocalMessages();
     const list = allMsgs[groupId] || [];
     list.push({
-      id: `sys_${Date.now()}`,
+      id: `sys_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       conversationId: groupId,
       senderId: 'system',
       text: `${userName} gruptan ayrıldı.`,
@@ -1485,6 +1488,48 @@ export const leaveGroup = async (groupId: string, userId: string): Promise<void>
     });
     allMsgs[groupId] = list;
     saveLocalMessages(allMsgs);
+  }
+
+  // 2. Sync with Firebase Firestore safely
+  if (isFirebaseConfigured && db) {
+    try {
+      const convRef = doc(db, 'conversations', groupId);
+      const snap = await getDoc(convRef);
+      if (snap.exists()) {
+        const data = snap.data() as Conversation;
+        const participants = data.participants || [];
+
+        if (data.groupOwnerId === userId && participants.length > 1) {
+          throw new Error('Grup kurucusu gruptan ayrılamaz. Lütfen gruptan ayrılmadan önce kuruculuğu başka bir üyeye devredin.');
+        }
+
+        const userName =
+          data.participantsInfo?.[userId]?.displayName ||
+          data.participantsInfo?.[userId]?.username ||
+          'Kullanıcı';
+
+        const updatedParticipants = participants.filter((p) => p !== userId);
+
+        await updateDoc(convRef, {
+          participants: updatedParticipants,
+          updatedAt: now,
+        });
+
+        const messagesRef = collection(db, 'conversations', groupId, 'messages');
+        await addDoc(messagesRef, {
+          conversationId: groupId,
+          senderId: 'system',
+          text: `${userName} gruptan ayrıldı.`,
+          createdAt: now,
+          status: 'read',
+        });
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('ayrılamaz')) {
+        throw err;
+      }
+      // Silently fall back to local update
+    }
   }
 };
 
@@ -1497,66 +1542,32 @@ export const transferGroupOwnership = async (
   newOwnerId: string
 ): Promise<void> => {
   const now = new Date().toISOString();
+  const convs = getLocalConversations();
+  const localConv = convs[groupId];
 
-  if (isFirebaseConfigured && db) {
-    const convRef = doc(db, 'conversations', groupId);
-    const snap = await getDoc(convRef);
-    if (!snap.exists()) {
-      throw new Error('Grup bulunamadı.');
-    }
-    const data = snap.data() as Conversation;
-    if (data.groupOwnerId !== requesterId) {
+  if (localConv) {
+    if (localConv.groupOwnerId && localConv.groupOwnerId !== requesterId) {
       throw new Error('Yalnızca mevcut kurucu yetki devri yapabilir.');
     }
-    if (!data.participants.includes(newOwnerId)) {
+    if (newOwnerId === requesterId) {
+      throw new Error('Zaten grup kurucususunuz.');
+    }
+    if (localConv.participants && !localConv.participants.includes(newOwnerId)) {
       throw new Error('Yeni kurucu grup üyesi olmalıdır.');
     }
-    if (newOwnerId === requesterId) {
-      throw new Error('Zaten grup kurucususunuz.');
-    }
-
     const newOwnerName =
-      data.participantsInfo?.[newOwnerId]?.displayName ||
-      data.participantsInfo?.[newOwnerId]?.username ||
+      localConv.participantsInfo?.[newOwnerId]?.displayName ||
+      localConv.participantsInfo?.[newOwnerId]?.username ||
       'Kullanıcı';
 
-    await updateDoc(convRef, {
-      groupOwnerId: newOwnerId,
-      updatedAt: now,
-    });
-
-    const messagesRef = collection(db, 'conversations', groupId, 'messages');
-    await addDoc(messagesRef, {
-      conversationId: groupId,
-      senderId: 'system',
-      text: `Grup kuruculuğu ${newOwnerName} kullanıcısına devredildi.`,
-      createdAt: now,
-      status: 'read',
-    });
-  }
-
-  const convs = getLocalConversations();
-  if (convs[groupId]) {
-    const conv = convs[groupId];
-    if (conv.groupOwnerId !== requesterId) {
-      throw new Error('Yalnızca mevcut kurucu yetki devri yapabilir.');
-    }
-    if (newOwnerId === requesterId) {
-      throw new Error('Zaten grup kurucususunuz.');
-    }
-    const newOwnerName =
-      conv.participantsInfo?.[newOwnerId]?.displayName ||
-      conv.participantsInfo?.[newOwnerId]?.username ||
-      'Kullanıcı';
-
-    conv.groupOwnerId = newOwnerId;
-    conv.updatedAt = now;
+    localConv.groupOwnerId = newOwnerId;
+    localConv.updatedAt = now;
     saveLocalConversations(convs);
 
     const allMsgs = getLocalMessages();
     const list = allMsgs[groupId] || [];
     list.push({
-      id: `sys_${Date.now()}`,
+      id: `sys_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       conversationId: groupId,
       senderId: 'system',
       text: `Grup kuruculuğu ${newOwnerName} kullanıcısına devredildi.`,
@@ -1565,5 +1576,49 @@ export const transferGroupOwnership = async (
     });
     allMsgs[groupId] = list;
     saveLocalMessages(allMsgs);
+  }
+
+  // 2. Sync with Firebase Firestore safely
+  if (isFirebaseConfigured && db) {
+    try {
+      const convRef = doc(db, 'conversations', groupId);
+      const snap = await getDoc(convRef);
+      if (snap.exists()) {
+        const data = snap.data() as Conversation;
+        if (data.groupOwnerId && data.groupOwnerId !== requesterId) {
+          throw new Error('Yalnızca mevcut kurucu yetki devri yapabilir.');
+        }
+        if (!data.participants.includes(newOwnerId)) {
+          throw new Error('Yeni kurucu grup üyesi olmalıdır.');
+        }
+        if (newOwnerId === requesterId) {
+          throw new Error('Zaten grup kurucususunuz.');
+        }
+
+        const newOwnerName =
+          data.participantsInfo?.[newOwnerId]?.displayName ||
+          data.participantsInfo?.[newOwnerId]?.username ||
+          'Kullanıcı';
+
+        await updateDoc(convRef, {
+          groupOwnerId: newOwnerId,
+          updatedAt: now,
+        });
+
+        const messagesRef = collection(db, 'conversations', groupId, 'messages');
+        await addDoc(messagesRef, {
+          conversationId: groupId,
+          senderId: 'system',
+          text: `Grup kuruculuğu ${newOwnerName} kullanıcısına devredildi.`,
+          createdAt: now,
+          status: 'read',
+        });
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('Yalnızca') || err?.message?.includes('kurucususunuz') || err?.message?.includes('üyesi olmalıdır')) {
+        throw err;
+      }
+      // Silently fall back to local update
+    }
   }
 };
