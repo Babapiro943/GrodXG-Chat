@@ -1,0 +1,6 @@
+{
+  "name": "GrodChat",
+  "description": "GrodChat - GroDXG Gerçek Zamanlı Özel Sohbet Platformu",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

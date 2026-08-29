@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "users": {
+      "title": "Kullanıcı Profilleri",
+      "description": "GrodChat kullanıcı hesapları ve profil detayları",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth kullanıcı kimliği" },
+        "username": { "type": "string", "description": "Görüntülenen kullanıcı adı" },
+        "usernameLower": { "type": "string", "description": "Küçük harfli benzersiz arama anahtarı" },
+        "email": { "type": "string", "description": "Kayıtlı e-posta adresi" },
+        "displayName": { "type": "string", "description": "İsteğe bağlı isim" },
+        "photoURL": { "type": "string", "description": "Profil fotoğrafı / avatar URL veya SVG ID" },
+        "bio": { "type": "string", "description": "Kullanıcı hakkında biyografi yazısı" },
+        "createdAt": { "type": "string", "description": "Hesap oluşturulma ISO tarihi" },
+        "updatedAt": { "type": "string", "description": "Son güncelleme ISO tarihi" },
+        "status": { "type": "string", "enum": ["online", "offline"], "description": "Çevrimiçi durumu" },
+        "isOnline": { "type": "boolean", "description": "Otomatik çevrimiçi durumu" },
+        "lastSeen": { "type": "string", "description": "Son görülme tarihi" },
+        "isVerified": { "type": "boolean", "description": "Doğrulanmış hesap rozeti" }
+      },
+      "required": ["uid", "username", "usernameLower", "email", "createdAt"]
+    },
+    "usernames": {
+      "title": "Benzersiz Kullanıcı Adı Dizini",
+      "description": "Kullanıcı adlarının mükerrer alınmasını önleyen kilit koleksiyonu",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Kullanıcı adının sahibi olan kullanıcı UID'si" },
+        "createdAt": { "type": "string", "description": "Rezervasyon tarihi" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "conversations": {
+      "title": "Özel Sohbetler",
+      "description": "Kullanıcılar arası 1-e-1 gerçek zamanlı sohbet oturumları",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Sohbet kimliği" },
+        "participants": { "type": "array", "description": "Sohbetteki kullanıcı kimlikleri listesi" },
+        "participantDetails": { "type": "object", "description": "Katılımcıların profil önbelleği" },
+        "lastMessage": { "type": "object", "description": "Son gönderilen mesaj özeti" },
+        "updatedAt": { "type": "string", "description": "Son aktivite tarihi" },
+        "typing": { "type": "object", "description": "Yazıyor durumu zaman damgaları" }
+      },
+      "required": ["participants", "updatedAt"]
+    },
+    "messages": {
+      "title": "Sohbet Mesajları",
+      "description": "Sohbet altındaki gerçek zamanlı mesajlar",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Mesaj kimliği" },
+        "conversationId": { "type": "string", "description": "Ait olduğu sohbet ID" },
+        "senderId": { "type": "string", "description": "Mesajı gönderen kullanıcı ID" },
+        "text": { "type": "string", "description": "Mesaj metni" },
+        "createdAt": { "type": "string", "description": "Gönderilme ISO tarihi" }
+      },
+      "required": ["conversationId", "senderId", "text", "createdAt"]
+    },
+    "business_applications": {
+      "title": "İşletme Hesabı Başvuruları",
+      "description": "Kullanıcıların işletme hesabı başvuruları ve onay süreçleri",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Başvuru kimliği" },
+        "userId": { "type": "string", "description": "Başvuran kullanıcı UID" },
+        "userEmail": { "type": "string", "description": "Kullanıcı e-postası" },
+        "currentUsername": { "type": "string", "description": "Mevcut kullanıcı adı" },
+        "businessName": { "type": "string", "description": "İşletme adı" },
+        "businessUsername": { "type": "string", "description": "İstenen işletme kullanıcı adı" },
+        "businessUsernameLower": { "type": "string", "description": "Küçük harfli arama anahtarı" },
+        "category": { "type": "string", "description": "İşletme kategorisi" },
+        "description": { "type": "string", "description": "İşletme açıklaması / biyografi" },
+        "photoURL": { "type": "string", "description": "İşletme profil fotoğrafı URL" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Başvuru durumu" },
+        "createdAt": { "type": "string", "description": "Başvuru oluşturulma ISO tarihi" },
+        "reviewedAt": { "type": "string", "description": "İnceleme ISO tarihi" },
+        "reviewedBy": { "type": "string", "description": "İnceleyen yetkili" },
+        "rejectionReason": { "type": "string", "description": "Red gerekçesi (varsa)" }
+      },
+      "required": ["id", "userId", "businessName", "businessUsername", "category", "description", "status", "createdAt"]
+    }
+  },
+  "firestoreRules": "firestore.rules"
+}
