@@ -25,19 +25,24 @@ import {
 } from 'firebase/firestore';
 import { UserProfile, UserStatus } from '../types';
 
-import firebaseAppletConfig from '../../firebase-applet-config.json';
-
-// Firebase credentials from provisioned applet configuration
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
+// Firebase credentials directly baked in and overridable by environment variables
+export const FIREBASE_APP_CONFIG = {
+  apiKey: 'AIzaSyDFvK6Q5j9jyloMuB17Q1DkOXF6VfCNcOA',
+  authDomain: 'ai-studio-applet-webapp-daf7a.firebaseapp.com',
+  projectId: 'ai-studio-applet-webapp-daf7a',
+  storageBucket: 'ai-studio-applet-webapp-daf7a.firebasestorage.app',
+  messagingSenderId: '729443313251',
+  appId: '1:729443313251:web:5d0741bd9769939c6a7a56',
 };
 
-const firestoreDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId;
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || FIREBASE_APP_CONFIG.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || FIREBASE_APP_CONFIG.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || FIREBASE_APP_CONFIG.projectId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || FIREBASE_APP_CONFIG.storageBucket,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || FIREBASE_APP_CONFIG.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || FIREBASE_APP_CONFIG.appId,
+};
 
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId
@@ -51,11 +56,7 @@ if (isFirebaseConfigured) {
   try {
     app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
     auth = getAuth(app);
-    try {
-      db = getFirestore(app, firestoreDatabaseId);
-    } catch {
-      db = getFirestore(app);
-    }
+    db = getFirestore(app);
   } catch (error) {
     console.error('Firebase initialization error:', error);
   }
