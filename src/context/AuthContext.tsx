@@ -15,6 +15,8 @@ import {
   checkUsernameAvailability,
   getUserProfile,
   saveUserProfile,
+  getProjectStorageKey,
+  getLocalUsers,
 } from '../config/firebase';
 import { updateUserPresence } from '../services/chatService';
 import { UserProfile, UserStatus } from '../types';
@@ -41,7 +43,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const LOCAL_SESSION_KEY = 'grodchat_session_uid';
+const LOCAL_SESSION_KEY = getProjectStorageKey('session_uid');
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -255,8 +257,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } else {
         // Local storage fallback authentication (only uses genuinely registered users)
-        const rawUsers = localStorage.getItem('grodchat_users');
-        const users: Record<string, UserProfile> = rawUsers ? JSON.parse(rawUsers) : {};
+        const users = getLocalUsers();
         const found = Object.values(users).find(
           (u) => u.email.toLowerCase() === email.trim().toLowerCase()
         );

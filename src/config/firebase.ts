@@ -25,17 +25,19 @@ import {
 } from 'firebase/firestore';
 import { UserProfile, UserStatus } from '../types';
 
-// Firebase credentials with fallback to provisioned applet configuration
+import firebaseAppletConfig from '../../firebase-applet-config.json';
+
+// Firebase credentials from provisioned applet configuration
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDC2R2kNaw7sX1_fLL6rQxc2yeSnO7T0uQ',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'ai-studio-applet-webapp-904be.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'ai-studio-applet-webapp-904be',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'ai-studio-applet-webapp-904be.firebasestorage.app',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '43985431993',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:43985431993:web:cd9c35ac56e9e6ed129a68',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
 };
 
-const firestoreDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || 'ai-studio-grodchatcore-c1ed28ea-d74c-4606-bed4-83995792d165';
+const firestoreDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId;
 
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId
@@ -59,10 +61,15 @@ if (isFirebaseConfigured) {
   }
 }
 
-// Local storage keys for fallback when Firebase credentials are not yet supplied
-const LOCAL_USERS_KEY = 'grodchat_users';
-const LOCAL_USERNAMES_KEY = 'grodchat_usernames';
-const LOCAL_CURRENT_UID_KEY = 'grodchat_current_uid';
+// Project-scoped local storage keys to ensure clean project isolation
+export const getProjectStorageKey = (suffix: string): string => {
+  const pid = firebaseConfig.projectId || 'default';
+  return `grodchat_${pid}_${suffix}`;
+};
+
+const LOCAL_USERS_KEY = getProjectStorageKey('users');
+const LOCAL_USERNAMES_KEY = getProjectStorageKey('usernames');
+const LOCAL_CURRENT_UID_KEY = getProjectStorageKey('current_uid');
 
 export const getLocalUsers = (): Record<string, UserProfile> => {
   try {
@@ -249,11 +256,9 @@ export const getAllRegisteredUsers = async (currentUid?: string): Promise<UserPr
           list.push(data);
         }
       });
-      if (list.length > (currentUid !== GRODXG_AI_UID ? 1 : 0)) {
-        return list;
-      }
+      return list;
     } catch {
-      // Fall through to local users
+      // Fall through to local users only if Firestore query failed
     }
   }
 
@@ -285,13 +290,17 @@ export const subscribeToAllRegisteredUsers = (
         map.set(u.uid, u);
       }
     });
-    // Overlay local users for instant local changes
-    const localUsers = getLocalUsers();
-    Object.values(localUsers).forEach((u) => {
-      if (u.uid && u.uid !== GRODXG_AI_UID && (!currentUid || u.uid !== currentUid) && !u.banned && !u.isBanned) {
-        map.set(u.uid, { ...(map.get(u.uid) || {}), ...u });
-      }
-    });
+
+    // Only if Firebase is NOT configured, fallback to local users
+    if (!isFirebaseConfigured || !db) {
+      const localUsers = getLocalUsers();
+      Object.values(localUsers).forEach((u) => {
+        if (u.uid && u.uid !== GRODXG_AI_UID && (!currentUid || u.uid !== currentUid) && !u.banned && !u.isBanned) {
+          map.set(u.uid, { ...(map.get(u.uid) || {}), ...u });
+        }
+      });
+    }
+
     map.forEach((user) => result.push(user));
     return result;
   };
@@ -304,8 +313,10 @@ export const subscribeToAllRegisteredUsers = (
     callback(buildCombinedList(Object.values(localUsers)));
   };
 
-  // Immediate initial emit
-  readLocal();
+  // If Firebase is NOT configured, do initial local read
+  if (!isFirebaseConfigured || !db) {
+    readLocal();
+  }
 
   window.addEventListener('storage', readLocal);
   window.addEventListener('grodchat_presence_update', readLocal);
@@ -326,12 +337,13 @@ export const subscribeToAllRegisteredUsers = (
           callback(buildCombinedList(raw));
         },
         () => {
-          // Fallback to local
+          // Fallback to local on error
           readLocal();
         }
       );
     } catch {
       // Handled via local listeners
+      readLocal();
     }
   }
 

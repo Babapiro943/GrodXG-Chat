@@ -1,4 +1,4 @@
-import { db, isFirebaseConfigured, getLocalUsers, saveLocalUsers } from '../config/firebase';
+import { db, isFirebaseConfigured, getLocalUsers, saveLocalUsers, getProjectStorageKey } from '../config/firebase';
 import { UserProfile, AccountType } from '../types';
 import { collection, doc, onSnapshot, setDoc, deleteDoc, query, orderBy } from 'firebase/firestore';
 
@@ -299,12 +299,12 @@ export const adminDeleteUser = async (
   }
 
   try {
-    const rawUsernames = localStorage.getItem('grodchat_usernames');
+    const rawUsernames = localStorage.getItem(getProjectStorageKey('usernames'));
     if (rawUsernames) {
       const usernames: Record<string, string> = JSON.parse(rawUsernames);
       if (usernameLower && usernames[usernameLower.toLowerCase()]) {
         delete usernames[usernameLower.toLowerCase()];
-        localStorage.setItem('grodchat_usernames', JSON.stringify(usernames));
+        localStorage.setItem(getProjectStorageKey('usernames'), JSON.stringify(usernames));
       }
     }
   } catch (err) {

@@ -14,13 +14,13 @@ import {
   increment,
   Unsubscribe,
 } from 'firebase/firestore';
-import { db, isFirebaseConfigured, getUserProfile } from '../config/firebase';
+import { db, isFirebaseConfigured, getUserProfile, getProjectStorageKey, getLocalUsers, saveLocalUsers } from '../config/firebase';
 import { getMuteRemainingText } from './adminUserService';
 import { GRODXG_AI_UID } from './brandService';
 import { Conversation, Message, UserProfile } from '../types';
 
-export const LOCAL_CONVERSATIONS_KEY = 'grodchat_conversations';
-export const LOCAL_MESSAGES_KEY = 'grodchat_messages';
+export const LOCAL_CONVERSATIONS_KEY = getProjectStorageKey('conversations');
+export const LOCAL_MESSAGES_KEY = getProjectStorageKey('messages');
 export const LOCAL_CHAT_EVENT = 'grodchat_local_chat_update';
 
 // Local storage fallback helpers
@@ -186,12 +186,25 @@ export const subscribeToUserConversations = (
             const data = d.data() as Conversation;
             list.push({ ...data, id: d.id });
           });
-          const localMap = getLocalConversations();
-          list.forEach((c) => {
-            localMap[c.id] = { ...(localMap[c.id] || {}), ...c };
+          
+          // 1. Instantly update UI with actual Firebase snapshot
+          const sortedList = list.sort((a, b) => {
+            const timeA = new Date(a.lastMessage?.createdAt || a.lastMessageAt || a.updatedAt || 0).getTime();
+            const timeB = new Date(b.lastMessage?.createdAt || b.lastMessageAt || b.updatedAt || 0).getTime();
+            return timeB - timeA;
           });
-          saveLocalConversations(localMap);
-          readLocal();
+          onUpdate(sortedList);
+          
+          // 2. Background sync to local cache
+          try {
+            const localMap = getLocalConversations();
+            list.forEach((c) => {
+              localMap[c.id] = { ...(localMap[c.id] || {}), ...c };
+            });
+            saveLocalConversations(localMap);
+          } catch (e) {
+            // Ignore quota errors
+          }
         },
         () => {
           readLocal();
@@ -248,10 +261,18 @@ export const subscribeToMessages = (
           snapshot.forEach((d) => {
             list.push({ ...d.data(), id: d.id } as Message);
           });
-          const all = getLocalMessages();
-          all[conversationId] = list;
-          saveLocalMessages(all);
-          readLocal();
+          
+          // 1. Immediately update UI with true server state
+          onUpdate(list);
+          
+          // 2. Background sync to local cache
+          try {
+            const all = getLocalMessages();
+            all[conversationId] = list;
+            saveLocalMessages(all);
+          } catch (e) {
+            // Ignore quota errors
+          }
         },
         () => {
           readLocal();
@@ -1005,8 +1026,7 @@ export const subscribeToUserProfile = (
 
   // Local storage listener
   const readLocal = () => {
-    const raw = localStorage.getItem('grodchat_users');
-    const users: Record<string, UserProfile> = raw ? JSON.parse(raw) : {};
+    const users = getLocalUsers();
     onUpdate(users[userId] || null);
   };
 
@@ -1067,14 +1087,13 @@ export const updateUserPresence = async (
 
   // 1. Update local presence immediately for zero latency
   try {
-    const raw = localStorage.getItem('grodchat_users');
-    const users: Record<string, UserProfile> = raw ? JSON.parse(raw) : {};
+    const users = getLocalUsers();
     if (users[userId]) {
       users[userId] = {
         ...users[userId],
         ...presenceData,
       };
-      localStorage.setItem('grodchat_users', JSON.stringify(users));
+      saveLocalUsers(users);
       window.dispatchEvent(new CustomEvent('grodchat_presence_update'));
     }
   } catch {
@@ -1085,7 +1104,15 @@ export const updateUserPresence = async (
   if (isFirebaseConfigured && db) {
     try {
       const userRef = doc(db, 'users', userId);
-      await setDoc(userRef, presenceData, { merge: true });
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        await updateDoc(userRef, {
+          isOnline: presenceData.isOnline,
+          status: presenceData.status,
+          lastSeen: presenceData.lastSeen,
+          updatedAt: presenceData.updatedAt,
+        });
+      }
     } catch {
       // Silently fall back to local presence
     }

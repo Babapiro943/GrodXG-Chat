@@ -11,11 +11,11 @@ import {
   onSnapshot,
   Unsubscribe,
 } from 'firebase/firestore';
-import { db, isFirebaseConfigured, checkUsernameAvailability, saveUserProfile, getUserProfile } from '../config/firebase';
+import { db, isFirebaseConfigured, checkUsernameAvailability, saveUserProfile, getUserProfile, getProjectStorageKey } from '../config/firebase';
 import { BusinessApplication, UserProfile, BusinessApplicationStatus } from '../types';
 
-const LOCAL_BUSINESS_APPS_KEY = 'grodchat_business_applications';
-const LOCAL_NOTIFICATIONS_KEY = 'grodchat_user_notifications';
+const LOCAL_BUSINESS_APPS_KEY = getProjectStorageKey('business_applications');
+const LOCAL_NOTIFICATIONS_KEY = getProjectStorageKey('user_notifications');
 const BUSINESS_APP_EVENT = 'grodchat_business_app_event';
 
 // Helper for local storage business applications
