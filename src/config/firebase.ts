@@ -30,6 +30,7 @@ export const FIREBASE_APP_CONFIG = {
   apiKey: 'AIzaSyDFvK6Q5j9jyloMuB17Q1DkOXF6VfCNcOA',
   authDomain: 'ai-studio-applet-webapp-daf7a.firebaseapp.com',
   projectId: 'ai-studio-applet-webapp-daf7a',
+  firestoreDatabaseId: 'ai-studio-grodchatcore-c1ed28ea-d74c-4606-bed4-83995792d165',
   storageBucket: 'ai-studio-applet-webapp-daf7a.firebasestorage.app',
   messagingSenderId: '729443313251',
   appId: '1:729443313251:web:5d0741bd9769939c6a7a56',
@@ -44,6 +45,9 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID || FIREBASE_APP_CONFIG.appId,
 };
 
+export const firestoreDatabaseId =
+  import.meta.env.VITE_FIREBASE_DATABASE_ID || FIREBASE_APP_CONFIG.firestoreDatabaseId;
+
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId
 );
@@ -56,7 +60,11 @@ if (isFirebaseConfigured) {
   try {
     app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
     auth = getAuth(app);
-    db = getFirestore(app);
+    if (firestoreDatabaseId) {
+      db = getFirestore(app, firestoreDatabaseId);
+    } else {
+      db = getFirestore(app);
+    }
   } catch (error) {
     console.error('Firebase initialization error:', error);
   }
