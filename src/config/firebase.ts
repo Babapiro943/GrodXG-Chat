@@ -158,32 +158,36 @@ export const checkUsernameAvailability = async (
 };
 
 /**
- * Fetch a User Profile by UID
+ * Fetch a User Profile by UID (Instant local cache + async Firestore sync)
  */
 export const getUserProfile = async (uid: string): Promise<UserProfile | null> => {
   if (uid === GRODXG_AI_UID) {
     return getGrodXGAIUserProfile();
   }
 
+  const localUsers = getLocalUsers();
+  const cached = localUsers[uid] || null;
+
   if (isFirebaseConfigured && db) {
     try {
       const userDocRef = doc(db, 'users', uid);
-      const snapshot = await getDoc(userDocRef);
-      if (snapshot.exists()) {
+      // Fetch with quick timeout so it never blocks or slows the app down
+      const fetchPromise = getDoc(userDocRef);
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
+      const snapshot = await Promise.race([fetchPromise, timeoutPromise]);
+
+      if (snapshot && 'exists' in snapshot && snapshot.exists()) {
         const firestoreProfile = snapshot.data() as UserProfile;
-        // Keep local cache fresh
-        const localUsers = getLocalUsers();
         localUsers[uid] = { ...localUsers[uid], ...firestoreProfile };
         saveLocalUsers(localUsers);
         return firestoreProfile;
       }
     } catch {
-      // Silently fall back to local storage profile
+      // Silently fall back to cached profile
     }
   }
 
-  const localUsers = getLocalUsers();
-  return localUsers[uid] || null;
+  return cached;
 };
 
 /**
@@ -213,7 +217,7 @@ export const saveUserProfile = async (
   saveLocalUsernames(usernames);
   window.dispatchEvent(new CustomEvent('grodchat_local_users_update'));
 
-  // 2. Sync to Firebase if configured
+  // 2. Sync to Firebase
   if (isFirebaseConfigured && db) {
     try {
       const userDocRef = doc(db, 'users', profile.uid);
@@ -221,16 +225,16 @@ export const saveUserProfile = async (
 
       if (previousUsername && previousUsername.toLowerCase() !== usernameLower) {
         const oldRef = doc(db, 'usernames', previousUsername.toLowerCase());
-        await deleteDoc(oldRef);
+        deleteDoc(oldRef).catch(() => {});
       }
 
       const newRef = doc(db, 'usernames', usernameLower);
-      await setDoc(newRef, {
+      setDoc(newRef, {
         uid: profile.uid,
         createdAt: profile.createdAt || new Date().toISOString(),
-      });
-    } catch {
-      // Graceful fallback to local cache
+      }).catch(() => {});
+    } catch (e) {
+      console.warn('Firebase saveUserProfile sync warning:', e);
     }
   }
 };
@@ -273,7 +277,7 @@ export const getAllRegisteredUsers = async (currentUid?: string): Promise<UserPr
 };
 
 /**
- * Real-time listener for registered users
+ * Real-time listener for registered users across devices
  */
 export const subscribeToAllRegisteredUsers = (
   currentUid: string | undefined,
@@ -286,21 +290,23 @@ export const subscribeToAllRegisteredUsers = (
       result.push(aiBot);
     }
     const map = new Map<string, UserProfile>();
+
+    // 1. Add Firestore users
     rawUsers.forEach((u) => {
       if (u.uid && u.uid !== GRODXG_AI_UID && (!currentUid || u.uid !== currentUid) && !u.banned && !u.isBanned) {
         map.set(u.uid, u);
       }
     });
 
-    // Only if Firebase is NOT configured, fallback to local users
-    if (!isFirebaseConfigured || !db) {
-      const localUsers = getLocalUsers();
-      Object.values(localUsers).forEach((u) => {
-        if (u.uid && u.uid !== GRODXG_AI_UID && (!currentUid || u.uid !== currentUid) && !u.banned && !u.isBanned) {
-          map.set(u.uid, { ...(map.get(u.uid) || {}), ...u });
+    // 2. Add local storage users if not already present
+    const localUsers = getLocalUsers();
+    Object.values(localUsers).forEach((u) => {
+      if (u.uid && u.uid !== GRODXG_AI_UID && (!currentUid || u.uid !== currentUid) && !u.banned && !u.isBanned) {
+        if (!map.has(u.uid)) {
+          map.set(u.uid, u);
         }
-      });
-    }
+      }
+    });
 
     map.forEach((user) => result.push(user));
     return result;
@@ -308,16 +314,14 @@ export const subscribeToAllRegisteredUsers = (
 
   let fbUnsubscribe: (() => void) | null = null;
 
-  // Local storage fallback with event listeners
+  // Instant local read for zero initial delay
   const readLocal = () => {
     const localUsers = getLocalUsers();
     callback(buildCombinedList(Object.values(localUsers)));
   };
 
-  // If Firebase is NOT configured, do initial local read
-  if (!isFirebaseConfigured || !db) {
-    readLocal();
-  }
+  // Immediate emission
+  readLocal();
 
   window.addEventListener('storage', readLocal);
   window.addEventListener('grodchat_presence_update', readLocal);
@@ -337,13 +341,12 @@ export const subscribeToAllRegisteredUsers = (
           });
           callback(buildCombinedList(raw));
         },
-        () => {
-          // Fallback to local on error
+        (err) => {
+          console.warn('Firestore user subscription warning, using cached users:', err);
           readLocal();
         }
       );
     } catch {
-      // Handled via local listeners
       readLocal();
     }
   }

@@ -55,7 +55,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const clearError = () => setError(null);
 
-  // Initialize auth state
+  // Fast-path instant initialization from local cache
+  useEffect(() => {
+    const savedUid = localStorage.getItem(LOCAL_SESSION_KEY);
+    if (savedUid) {
+      const localUsers = getLocalUsers();
+      if (localUsers[savedUid]) {
+        setUser({
+          ...localUsers[savedUid],
+          isOnline: true,
+          status: 'online',
+          lastSeen: new Date().toISOString(),
+        });
+      }
+    }
+    // Hard safety timeout: Never allow loading screen to hang more than 600ms
+    const safetyTimer = setTimeout(() => {
+      setLoading(false);
+    }, 600);
+
+    return () => clearTimeout(safetyTimer);
+  }, []);
+
+  // Initialize auth state with Firebase & Firestore
   useEffect(() => {
     let unsubscribe = () => {};
     let unsubProfileDoc = () => {};
@@ -101,7 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 lastSeen: new Date().toISOString(),
               };
               setUser(activeProfile);
-              await updateUserPresence(fbUser.uid, true);
+              updateUserPresence(fbUser.uid, true);
             } else {
               // Fallback profile if Firestore doc doesn't exist yet
               const newProfile: UserProfile = {
@@ -118,7 +140,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 lastSeen: new Date().toISOString(),
                 isVerified: false,
               };
-              await saveUserProfile(newProfile);
+              saveUserProfile(newProfile);
               setUser(newProfile);
             }
           } catch (err: any) {
