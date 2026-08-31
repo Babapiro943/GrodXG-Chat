@@ -173,7 +173,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     const q = userSearchQuery.toLowerCase().trim();
     if (!q) return true;
     return (
-      u.username.toLowerCase().includes(q) ||
+      (u.username && u.username.toLowerCase().includes(q)) ||
       (u.displayName && u.displayName.toLowerCase().includes(q)) ||
       (u.email && u.email.toLowerCase().includes(q))
     );

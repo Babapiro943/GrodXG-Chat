@@ -5,6 +5,7 @@ import {
   signOut as fbSignOut,
   sendPasswordResetEmail,
   onAuthStateChanged,
+  updateProfile,
   User as FirebaseUser,
 } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -52,6 +53,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [error, setError] = useState<string | null>(null);
   const userRef = useRef<UserProfile | null>(null);
   userRef.current = user;
+  const isRegisteringRef = useRef<boolean>(false);
+  const pendingProfileRef = useRef<UserProfile | null>(null);
 
   const clearError = () => setError(null);
 
@@ -106,7 +109,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               (snap) => {
                 if (snap.exists()) {
                   const liveData = snap.data() as UserProfile;
-                  setUser((prev) => (prev ? { ...prev, ...liveData } : liveData));
+                  if (liveData.username && liveData.username.trim() !== '') {
+                    setUser((prev) => (prev ? { ...prev, ...liveData } : liveData));
+                  }
                 }
               },
               () => {
@@ -114,8 +119,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               }
             );
 
+            // If register() is actively in progress, let register() set the profile
+            if (isRegisteringRef.current && pendingProfileRef.current) {
+              setUser(pendingProfileRef.current);
+              setLoading(false);
+              return;
+            }
+
             const profile = await getUserProfile(fbUser.uid);
-            if (profile) {
+            if (profile && profile.username && profile.username.trim() !== '') {
               const activeProfile: UserProfile = {
                 ...profile,
                 isOnline: true,
@@ -124,24 +136,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               };
               setUser(activeProfile);
               updateUserPresence(fbUser.uid, true);
-            } else {
-              // Fallback profile if Firestore doc doesn't exist yet
+            } else if (!isRegisteringRef.current) {
+              // Only create/repair fallback if register() is not running
+              const safeName =
+                fbUser.displayName?.trim() ||
+                fbUser.email?.split('@')[0]?.trim() ||
+                `user_${fbUser.uid.substring(0, 5)}`;
+
               const newProfile: UserProfile = {
                 uid: fbUser.uid,
-                username: fbUser.displayName || fbUser.email?.split('@')[0] || 'kullanici',
-                usernameLower: (fbUser.displayName || fbUser.email?.split('@')[0] || 'kullanici').toLowerCase(),
+                username: profile?.username?.trim() || safeName,
+                usernameLower: (profile?.username?.trim() || safeName).toLowerCase(),
                 email: fbUser.email || '',
-                displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'kullanici',
-                photoURL: getDefaultAvatar(fbUser.uid),
-                bio: 'GrodChat kullanıcısı',
-                createdAt: new Date().toISOString(),
+                displayName: fbUser.displayName?.trim() || profile?.displayName?.trim() || safeName,
+                photoURL: profile?.photoURL || getDefaultAvatar(safeName),
+                bio: profile?.bio || 'GrodChat kullanıcısı',
+                createdAt: profile?.createdAt || new Date().toISOString(),
                 status: 'online',
                 isOnline: true,
                 lastSeen: new Date().toISOString(),
-                isVerified: false,
+                isVerified: profile?.isVerified || false,
               };
-              saveUserProfile(newProfile);
+              await saveUserProfile(newProfile);
               setUser(newProfile);
+              updateUserPresence(fbUser.uid, true);
             }
           } catch (err: any) {
             console.error('Error fetching user profile:', err);
@@ -271,11 +289,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (isFirebaseConfigured && auth) {
         const userCredential = await signInWithEmailAndPassword(auth, email, password);
         const profile = await getUserProfile(userCredential.user.uid);
-        if (profile) {
+        if (profile && profile.username && profile.username.trim() !== '') {
           const updatedProfile = { ...profile, status: 'online' as UserStatus, isOnline: true, lastSeen: new Date().toISOString() };
           await saveUserProfile(updatedProfile);
           await updateUserPresence(updatedProfile.uid, true);
           setUser(updatedProfile);
+        } else {
+          // If profile doc in Firestore was missing or had empty username, recover with safe username
+          const safeName =
+            userCredential.user.displayName?.trim() ||
+            userCredential.user.email?.split('@')[0]?.trim() ||
+            `user_${userCredential.user.uid.substring(0, 5)}`;
+
+          const cleanUsername = (profile?.username?.trim() || safeName).replace(/[^a-zA-Z0-9_]/g, '_') || `user_${userCredential.user.uid.substring(0, 5)}`;
+          const repairedProfile: UserProfile = {
+            uid: userCredential.user.uid,
+            username: cleanUsername,
+            usernameLower: cleanUsername.toLowerCase(),
+            email: userCredential.user.email || email.trim().toLowerCase(),
+            displayName: userCredential.user.displayName?.trim() || profile?.displayName?.trim() || cleanUsername,
+            photoURL: profile?.photoURL || getDefaultAvatar(cleanUsername),
+            bio: profile?.bio || 'GrodChat kullanıcısı',
+            createdAt: profile?.createdAt || new Date().toISOString(),
+            status: 'online',
+            isOnline: true,
+            lastSeen: new Date().toISOString(),
+            isVerified: profile?.isVerified || false,
+          };
+          await saveUserProfile(repairedProfile);
+          await updateUserPresence(repairedProfile.uid, true);
+          setUser(repairedProfile);
         }
       } else {
         // Local storage fallback authentication (only uses genuinely registered users)
@@ -323,15 +366,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       const cleanUsername = username.trim();
+      if (!cleanUsername) {
+        throw new Error('Kullanıcı adı boş olamaz.');
+      }
+      if (cleanUsername.length < 3) {
+        throw new Error('Kullanıcı adı en az 3 karakter olmalıdır.');
+      }
+
       // 1. Check unique username first
       const check = await checkUsernameAvailability(cleanUsername);
       if (!check.available) {
         throw new Error(check.message || 'Bu kullanıcı adı zaten alınmış.');
       }
 
+      isRegisteringRef.current = true;
+
       if (isFirebaseConfigured && auth) {
-        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+        const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
         const uid = userCredential.user.uid;
+
+        // Set Firebase Auth displayName immediately
+        try {
+          await updateProfile(userCredential.user, { displayName: cleanUsername });
+        } catch {
+          // Non-blocking
+        }
 
         const newProfile: UserProfile = {
           uid,
@@ -349,6 +408,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           isVerified: false,
         };
 
+        pendingProfileRef.current = newProfile;
+        setUser(newProfile);
+
+        // Save profile to Firestore users/{uid} and usernames/{usernameLower} index
         await saveUserProfile(newProfile);
         await updateUserPresence(uid, true);
         setUser(newProfile);
@@ -390,6 +453,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(msg);
       throw new Error(msg);
     } finally {
+      isRegisteringRef.current = false;
+      pendingProfileRef.current = null;
       setLoading(false);
     }
   };

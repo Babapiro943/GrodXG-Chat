@@ -205,9 +205,12 @@ export const saveUserProfile = async (
   profile: UserProfile,
   previousUsername?: string
 ): Promise<void> => {
-  const usernameLower = profile.username.trim().toLowerCase();
+  const safeUsername = profile.username?.trim() || profile.displayName?.trim() || profile.email?.split('@')[0] || `user_${profile.uid.substring(0, 5)}`;
+  const usernameLower = safeUsername.toLowerCase();
   const profileWithMeta: UserProfile = {
     ...profile,
+    username: safeUsername,
+    displayName: profile.displayName?.trim() || safeUsername,
     usernameLower,
     updatedAt: new Date().toISOString(),
   };
@@ -225,7 +228,7 @@ export const saveUserProfile = async (
   saveLocalUsernames(usernames);
   window.dispatchEvent(new CustomEvent('grodchat_local_users_update'));
 
-  // 2. Sync to Firebase
+  // 2. Sync to Firebase (Firestore users doc and usernames index)
   if (isFirebaseConfigured && db) {
     try {
       const userDocRef = doc(db, 'users', profile.uid);
@@ -233,14 +236,16 @@ export const saveUserProfile = async (
 
       if (previousUsername && previousUsername.toLowerCase() !== usernameLower) {
         const oldRef = doc(db, 'usernames', previousUsername.toLowerCase());
-        deleteDoc(oldRef).catch(() => {});
+        await deleteDoc(oldRef).catch(() => {});
       }
 
-      const newRef = doc(db, 'usernames', usernameLower);
-      setDoc(newRef, {
-        uid: profile.uid,
-        createdAt: profile.createdAt || new Date().toISOString(),
-      }).catch(() => {});
+      if (usernameLower) {
+        const newRef = doc(db, 'usernames', usernameLower);
+        await setDoc(newRef, {
+          uid: profile.uid,
+          createdAt: profile.createdAt || new Date().toISOString(),
+        }).catch(() => {});
+      }
     } catch (e) {
       console.warn('Firebase saveUserProfile sync warning:', e);
     }
@@ -302,7 +307,13 @@ export const subscribeToAllRegisteredUsers = (
     // 1. Add Firestore users
     rawUsers.forEach((u) => {
       if (u.uid && u.uid !== GRODXG_AI_UID && (!currentUid || u.uid !== currentUid) && !u.banned && !u.isBanned) {
-        map.set(u.uid, u);
+        const cleanUsername = u.username?.trim() || u.displayName?.trim() || u.email?.split('@')[0] || `user_${u.uid.substring(0, 5)}`;
+        const cleanDisplayName = u.displayName?.trim() || cleanUsername;
+        map.set(u.uid, {
+          ...u,
+          username: cleanUsername,
+          displayName: cleanDisplayName,
+        });
       }
     });
 
@@ -311,7 +322,13 @@ export const subscribeToAllRegisteredUsers = (
     Object.values(localUsers).forEach((u) => {
       if (u.uid && u.uid !== GRODXG_AI_UID && (!currentUid || u.uid !== currentUid) && !u.banned && !u.isBanned) {
         if (!map.has(u.uid)) {
-          map.set(u.uid, u);
+          const cleanUsername = u.username?.trim() || u.displayName?.trim() || u.email?.split('@')[0] || `user_${u.uid.substring(0, 5)}`;
+          const cleanDisplayName = u.displayName?.trim() || cleanUsername;
+          map.set(u.uid, {
+            ...u,
+            username: cleanUsername,
+            displayName: cleanDisplayName,
+          });
         }
       }
     });
